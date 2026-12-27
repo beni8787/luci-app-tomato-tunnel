@@ -35,6 +35,7 @@ type Pool struct {
 	streams atomic.Int64
 	zv      client.Client
 	xr      *xrayConn
+	dr      bool
 	dnsLn   net.Listener
 	X       XrayOpts
 }
@@ -82,6 +83,9 @@ func (p *Pool) Connect(ctx context.Context, n int) error {
 	}
 	if p.IsXray() {
 		return p.connectXray(ctx)
+	}
+	if p.IsDirect() {
+		return p.connectDirect(ctx)
 	}
 	if p.P.UseDNS {
 
@@ -327,7 +331,7 @@ func (p *Pool) Streams() int64 { return p.streams.Load() }
 func (p *Pool) Sessions() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.zv != nil || p.xr != nil {
+	if p.zv != nil || p.xr != nil || p.dr {
 		return 1
 	}
 	return len(p.slots)
@@ -353,6 +357,9 @@ func (p *Pool) Dial(addr string) (net.Conn, error) {
 	}
 	if p.IsXray() {
 		return p.dialXray(addr)
+	}
+	if p.IsDirect() {
+		return p.dialDirect(addr)
 	}
 	s := p.pick()
 	if s == nil {
@@ -397,6 +404,7 @@ func (p *Pool) Close() {
 	p.zv = nil
 	xr := p.xr
 	p.xr = nil
+	p.dr = false
 	dnsLn := p.dnsLn
 	p.dnsLn = nil
 	p.mu.Unlock()
