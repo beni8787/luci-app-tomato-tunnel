@@ -74,7 +74,11 @@ func Measure(ctx context.Context, m config.Main, profiles []config.Profile, time
 }
 
 func realDelay(ctx context.Context, m config.Main, p config.Profile) (int64, error) {
-	pool := tunnel.NewPool(p, m.SSHCompat, m.WanIface, logx.New("", 10, false))
+	iface := m.WanIface
+	if p.Wan != "" {
+		iface = ifaceDev(p.Wan)
+	}
+	pool := tunnel.NewPool(p, m.SSHCompat, iface, logx.New("", 10, false))
 	pool.X = XrayOpts(m)
 	defer pool.Close()
 	if err := pool.Connect(ctx, 1); err != nil {
