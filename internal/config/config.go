@@ -562,7 +562,7 @@ func readProfile(s *uci.Section) Profile {
 	p := Profile{
 		ID:         s.Name,
 		Name:       s.Get("name", s.Name),
-		Type:       oneOf(s.Get("type", "ssh"), "ssh", "ssh", "zivpn", "xray"),
+		Type:       oneOf(s.Get("type", "ssh"), "ssh", "ssh", "zivpn", "xray", "direct"),
 		Mode:       oneOf(s.Get("mode", ""), "", "direct", "payload", "ssl", "ws", "wss", "dns"),
 		Enhanced:   b(s, "enhanced", false),
 		Insecure:   b(s, "insecure", true),
@@ -626,7 +626,9 @@ func readProfile(s *uci.Section) Profile {
 	if !p.UsePayload {
 		p.Enhanced = false
 	}
-	if p.Type == "zivpn" || p.Type == "xray" {
+	if p.Type == "direct" {
+		p.UsePayload, p.UseTLS, p.UseDNS, p.Enhanced, p.XPay, p.Proxy, p.UDPGW = false, false, false, false, false, "", 0
+	} else if p.Type == "zivpn" || p.Type == "xray" {
 		xdns := p.Type == "xray" && b(s, "use_slowdns", false)
 		xpay := p.Type == "xray" && !xdns && b(s, "use_payload", false)
 		xenh := xpay && b(s, "enhanced", false)
@@ -640,17 +642,21 @@ func readProfile(s *uci.Section) Profile {
 		p.normalizeXray()
 	}
 	p.Mode = p.Label()
-	def := DefaultPort(p.UseTLS, p.UsePayload)
-	switch p.Type {
-	case "zivpn":
-		def = 5667
-	case "xray":
-		def = 443
-		if p.XSec == "none" {
-			def = 80
+	if p.Type == "direct" {
+		p.Port = 0
+	} else {
+		def := DefaultPort(p.UseTLS, p.UsePayload)
+		switch p.Type {
+		case "zivpn":
+			def = 5667
+		case "xray":
+			def = 443
+			if p.XSec == "none" {
+				def = 80
+			}
 		}
+		p.Port = n(s, "port", def, 1, 65535)
 	}
-	p.Port = n(s, "port", def, 1, 65535)
 	if p.UA == "" {
 		p.UA = "Dalvik/2.1.0 (Linux; U; Android 13)"
 	}
@@ -720,6 +726,9 @@ func (p Profile) XrayLabel() string {
 }
 
 func (p Profile) Label() string {
+	if p.Type == "direct" {
+		return "Direct"
+	}
 	if p.Type == "zivpn" {
 		return "ZiVPN (UDP)"
 	}
@@ -746,6 +755,9 @@ func (p Profile) Label() string {
 }
 
 func (p Profile) Validate() error {
+	if p.Type == "direct" {
+		return nil
+	}
 	if p.Type == "xray" {
 		if p.Host == "" {
 			return fmt.Errorf("profile %q: server address is empty", p.Name)
