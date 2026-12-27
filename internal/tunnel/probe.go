@@ -21,6 +21,16 @@ func Probe(ctx context.Context, p config.Profile, iface string, tries int) (int6
 	if p.Type == "zivpn" {
 		return d.probeZivpn(ctx)
 	}
+	if p.Type == "direct" {
+		host, port := "1.1.1.1", 443
+		if h := PickValue(p.Host, "probe"); h != "" {
+			host = h
+			if p.Port > 0 {
+				port = p.Port
+			}
+		}
+		return d.probeTCP(ctx, host, port, tries)
+	}
 	if p.UseDNS {
 		return d.probeDNS(ctx, tries)
 	}
