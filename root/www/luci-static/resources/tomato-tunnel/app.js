@@ -121,9 +121,10 @@ function layers(p) {
 	if (p.use_tls != null) L.tls = p.use_tls === '1';
 	if (p.use_slowdns != null) L.dns = p.use_slowdns === '1';
 	L.enh = L.payload && p.enhanced === '1';
+	L.direct = p.type === 'direct';
 	L.zivpn = p.type === 'zivpn';
 	L.xray = p.type === 'xray';
-	if (L.zivpn || L.xray) { L.payload = L.tls = L.enh = false; L.dns = L.xray && p.use_slowdns === '1'; }
+	if (L.direct || L.zivpn || L.xray) { L.payload = L.tls = L.enh = false; L.dns = L.xray && p.use_slowdns === '1'; }
 	L.insecure = p.insecure !== '0';
 	return L;
 }
@@ -208,12 +209,13 @@ function parseXrayLink(link) {
 	return o;
 }
 function layerLabel(L) {
+	if (L.direct) return 'Direct (No VPN)';
 	if (L.zivpn) return 'ZiVPN';
 	if (L.xray) return 'Xray';
 	if (!L.payload && !L.tls && !L.dns) return 'SSH Direct';
 	return 'SSH' + (L.payload ? ' + Payload' : '') + (L.tls ? ' + TLS' : '') + (L.enh ? ' + Enhanced' : '') + (L.dns ? ' + SlowDNS' : '');
 }
-function defPort(L) { return L.xray ? '443' : (L.zivpn ? '5667' : (L.tls ? '443' : (L.payload ? '80' : '22'))); }
+function defPort(L) { return L.direct ? '' : (L.xray ? '443' : (L.zivpn ? '5667' : (L.tls ? '443' : (L.payload ? '80' : '22')))); }
 var TEMPLATES = {
 	ws: 'GET / HTTP/1.1[crlf]Host: [bug][crlf]Connection: Upgrade[crlf]User-Agent: [ua][crlf]Upgrade: websocket[crlf][crlf]',
 	wss: 'GET wss://[bug]/ HTTP/1.1[crlf]Host: [bug][crlf]Connection: Upgrade[crlf]User-Agent: [ua][crlf]Upgrade: websocket[crlf][crlf]',
@@ -233,6 +235,7 @@ var BOLT = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><
 var TABS = [ [ 'dashboard', 'Dashboard' ], [ 'accounts', 'Accounts' ], [ 'usage', 'Usage' ], [ 'settings', 'Settings' ], [ 'log', 'Log' ] ];
 function kindOf(d) {
 	var L = layers(d);
+	if (L.direct) return 'direct';
 	if (L.zivpn) return 'zv';
 	if (L.xray) return 'xray';
 	if (L.dns && !L.payload && !L.tls) return 'dns';
@@ -247,6 +250,7 @@ function kindKey(d) {
 }
 function niceLabel(d) {
 	var k = kindOf(d), L = layers(d);
+	if (k === 'direct') return 'Direct (No VPN)';
 	if (k === 'ws') return L.tls ? 'SSH WebSocket + TLS' : 'SSH WebSocket';
 	if (k === 'ssl') return 'SSH SSL / SNI';
 	if (k === 'dns') return 'SSH SlowDNS';
@@ -1048,7 +1052,7 @@ return view.extend({
 		if (hidden) r.polHint.textContent += ' ' + hidden + ' hidden, skipped.';
 		ps.forEach(function(p) {
 			var id = p['.name'], L = layers(p);
-			var where = L.dns ? 'NS ' + (p.dns_domain || '?') : (p.host || '?') + ':' + (p.port || defPort(L));
+			var where = L.direct ? (p.wan ? 'Direct via ' + p.wan : 'Direct (no VPN)') : (L.dns ? 'NS ' + (p.dns_domain || '?') : (p.host || '?') + ':' + (p.port || defPort(L)));
 			var isCur = id === cur, isSw = live && st.switching && st.switching === (p.name || id);
 			var t = lat[id], badge = '—', bcls = 'tt-lat';
 			if (t) {
@@ -1217,7 +1221,7 @@ return view.extend({
 		var box = E('div', { 'class': 'tt-plist' });
 		saved.forEach(function(p, i) {
 			var id = p['.name'], L = layers(p);
-			var where = L.dns ? 'NS ' + (p.dns_domain || '?') : (p.host || '?') + ':' + (p.port || defPort(L));
+			var where = L.direct ? (p.wan ? 'Direct via ' + p.wan : 'Direct (no VPN)') : (L.dns ? 'NS ' + (p.dns_domain || '?') : (p.host || '?') + ':' + (p.port || defPort(L)));
 			var ex = expInfo(p, warn);
 			var nm = p.name || id;
 			var rowEl = E('div', { 'class': 'tt-pi tt-kt-' + kindKey(p) + (id === self.sel ? ' sel' : ''), 'draggable': 'true',
@@ -1257,6 +1261,7 @@ return view.extend({
 		var sid = uci.add(CONF, 'profile', 'p' + n);
 		this.profiles().forEach(function(p) { max = Math.max(max, +p.order || 0); });
 		var defs = { name: 'New profile', use_payload: '1', use_tls: '0', use_slowdns: '0', enhanced: '0', insecure: '1', port: '80', udpgw: '7300', order: String(max + 1) };
+		if (v.type === 'direct') { defs.use_payload = '0'; delete defs.port; delete defs.udpgw; }
 		if (v.type === 'zivpn') { defs.use_payload = '0'; defs.port = '5667'; delete defs.udpgw; }
 		if (v.type === 'xray') { defs.use_payload = '0'; defs.port = '443'; delete defs.udpgw; }
 		Object.keys(defs).forEach(function(k) { uci.set(CONF, sid, k, v[k] != null && v[k] !== '' ? v[k] : defs[k]); });
@@ -1483,7 +1488,7 @@ return view.extend({
 		var presetKey = (L.payload ? 'p' : '') + (L.tls ? 't' : '') + (L.enh ? 'e' : '') + (L.dns ? 'd' : '');
 		var known = PRESETS.some(function(x) { return x[0] === presetKey; });
 
-		var custom = !L.zivpn && !L.xray && !known;
+		var custom = !L.direct && !L.zivpn && !L.xray && !known;
 		var payloadText = d.payload || '';
 		var hint = [];
 		if (L.dns) hint.push('carried over DNS (SlowDNS)');
@@ -1491,8 +1496,13 @@ return view.extend({
 		if (L.payload) hint.push(L.enh ? 'payload sent in parts at [split], all HTTP replies skipped (Enhanced)' : 'HTTP payload before SSH');
 
 		rows.push(row('Profile name', bind('name')));
-		rows.push(row('Connection', select(L.xray ? 'x' : (L.zivpn ? 'z' : (custom ? '*' : presetKey)), PRESETS.map(function(x) { return [ x[0], x[1] ]; }).concat(custom ? [ [ '*', layerLabel(L) + ' (custom)' ] ] : []).concat([ [ 'z', 'ZiVPN (UDP · Hysteria2)' ], [ 'x', 'Xray (VLESS / VMess / Trojan)' ] ]), function(v) {
+		rows.push(row('Connection', select(L.direct ? 'd' : (L.xray ? 'x' : (L.zivpn ? 'z' : (custom ? '*' : presetKey))), PRESETS.map(function(x) { return [ x[0], x[1] ]; }).concat(custom ? [ [ '*', layerLabel(L) + ' (custom)' ] ] : []).concat([ [ 'z', 'ZiVPN (UDP · Hysteria2)' ], [ 'x', 'Xray (VLESS / VMess / Trojan)' ], [ 'd', 'Direct (No VPN / Bypass)' ] ]), function(v) {
 			var before = defPort(layers(d));
+			if (v === 'd') {
+				d.type = 'direct'; d.use_payload = d.use_tls = d.use_slowdns = d.enhanced = '0';
+				d.host = ''; d.port = ''; d.user = ''; d.pass = ''; d.udpgw = '';
+				return self.paintEditor();
+			}
 			if (v === 'x') {
 				d.type = 'xray'; d.use_payload = d.use_tls = d.use_slowdns = d.enhanced = '0';
 				if (!d.port || d.port === before) d.port = '443';
@@ -1503,13 +1513,13 @@ return view.extend({
 				if (!d.port || d.port === before) d.port = '5667';
 				return self.paintEditor();
 			}
-			if (d.type === 'zivpn' || d.type === 'xray') { d.type = ''; }
+			if (d.type === 'direct' || d.type === 'zivpn' || d.type === 'xray') { d.type = ''; }
 			if (v === '*') return;
 			var x = PRESETS.filter(function(y) { return y[0] === v; })[0];
 			d.use_payload = x[2] ? '1' : '0'; d.use_tls = x[3] ? '1' : '0'; d.enhanced = x[4] ? '1' : '0'; d.use_slowdns = x[5] ? '1' : '0';
 			if (!d.port || d.port === before) d.port = defPort(layers(d));
 			self.paintEditor();
-		}), L.xray ? 'VLESS, VMess or Trojan with TLS. TCP + UDP.' : L.zivpn ? 'ZiVPN UDP tunnel. TCP + UDP, no UDPGW.' : (hint.length ? 'SSH ' + hint.join(' · ') + '.' : 'Plain SSH to the server.')));
+		}), L.direct ? 'Direct internet through the selected modem (no VPN account needed).' : L.xray ? 'VLESS, VMess or Trojan with TLS. TCP + UDP.' : L.zivpn ? 'ZiVPN UDP tunnel. TCP + UDP, no UDPGW.' : (hint.length ? 'SSH ' + hint.join(' · ') + '.' : 'Plain SSH to the server.')));
 		if (L.zivpn) {
 			rows.push(row('Server host', bind('host', { 'placeholder': 'sg1.example.com', 'autocapitalize': 'off', 'spellcheck': 'false' })));
 			rows.push(row('UDP port', bind('port', { 'inputmode': 'numeric', 'placeholder': '5667' }), '5667, or any port from 6000–19999.'));
@@ -1522,7 +1532,7 @@ return view.extend({
 			rows.push(row('Password', E('div', { 'class': 'tt-inline' }, [ zpw, zeye ]), 'ZiVPN password. No username needed.'));
 		}
 		if (L.xray) rows = rows.concat(this.xrayRows(d));
-		if (!L.zivpn && !L.xray) {
+		if (!L.direct && !L.zivpn && !L.xray) {
 		if (custom) {
 			rows.push(row('Payload', flag('use_payload')));
 			if (L.payload) rows.push(row('Enhanced', flag('enhanced'), 'Split at [split], skip HTTP replies until SSH answers.'));
