@@ -222,7 +222,7 @@ func (d *Daemon) BlockQUIC() bool {
 		return false
 	}
 	p := d.pool.Load()
-	return p == nil || !p.IsZivpn()
+	return p == nil || (!p.IsZivpn() && !p.IsDirect())
 }
 
 func (d *Daemon) NativeUDPTo(dst *net.UDPAddr, onPacket func(src *net.UDPAddr, data []byte)) (proxy.UDPRelay, bool, error) {
@@ -308,6 +308,13 @@ func (d *Daemon) nativeUDP(dst *net.UDPAddr, onPacket func(src *net.UDPAddr, dat
 	}
 	if p != nil && p.IsXray() {
 		u, err := p.XrayUDP(onPacket)
+		if err != nil {
+			return nil, true, err
+		}
+		return u, true, nil
+	}
+	if p != nil && p.IsDirect() {
+		u, err := d.newDirectUDP(onPacket)
 		if err != nil {
 			return nil, true, err
 		}
@@ -484,8 +491,12 @@ func (d *Daemon) activate(pool *tunnel.Pool, countReconnect bool) {
 	d.st.Profile, d.st.ProfileName, d.st.Mode, d.st.Enhanced = ProfileKey(p), p.Name, p.Mode, p.Enhanced
 	d.st.PublicIP, d.st.Country, d.st.ISP, d.st.PingMS = "", "", "", 0
 	d.st.Since = time.Now().Unix()
-	d.st.Banner, d.st.Kex, d.st.Legacy = pool.Info.Banner, pool.Info.Kex, pool.Info.Legacy
-	d.st.ServerMsg = pool.Info.ServerMsg
+	if pool.Info != nil {
+		d.st.Banner, d.st.Kex, d.st.Legacy = pool.Info.Banner, pool.Info.Kex, pool.Info.Legacy
+		d.st.ServerMsg = pool.Info.ServerMsg
+	} else {
+		d.st.Banner, d.st.Kex, d.st.Legacy, d.st.ServerMsg = "", "", false, ""
+	}
 	delete(d.st.LoginFailed, ProfileKey(p))
 	d.mu.Unlock()
 	d.retargetHev()
